@@ -1,22 +1,33 @@
 {
   "name": "utmn-modeus",
   "version": "1.0.0",
+  "description": "An application that syncs your Modeus schedule with your Google Calendar.",
+  "homepage": "https://github.com/DSSoftware/utmn-modeus#readme",
+  "bugs": {
+    "url": "https://github.com/DSSoftware/utmn-modeus/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DSSoftware/utmn-modeus.git"
+  },
+  "license": "UNLICENSED",
+  "author": "ARKTD",
+  "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "author": "",
-  "license": "ISC",
-  "description": "",
-  "dependencies": {
-    "axios": "^1.8.3",
-    "chalk": "^4.1.2",
-    "dotenv": "^16.4.7",
-    "googleapis": "^148.0.0",
-    "mysql2": "^3.13.0",
-    "telegraf": "^4.16.3"
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "gbatchrequests": "^1.0.0"
+    "@types/node": "^26.6.6",
+    "prisma": "^7.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "dotenv": "^18.0.9"
   }
 }

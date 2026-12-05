@@ -3,7 +3,7 @@ import { Markup, type Context, type Telegraf } from "telegraf";
 import { prisma } from "../db.js";
 import { logger } from "../logger.js";
 import { normalizeLanguage, translate, type Language } from "../i18n/index.js";
-import { calendarApi, calendarTimeZone, createAuthorizationUrl, statusOf, withRetry } from "../services/google/client.js";
+import { calendarApi, calendarTimeZone, createAuthorizationUrl, googleFailureDetails, isGoogleAuthorizationError, statusOf, withRetry } from "../services/google/client.js";
 import { ModeusClient, getTermWindow } from "../services/modeus/client.js";
 import { syncSubscription, withSubscriptionLock } from "../services/google/sync.js";
 import { refreshAndSync } from "../jobs/scheduler.js";
@@ -100,8 +100,13 @@ function label(value: string) {
 
 function runInBackground(ctx: Context, user: UserRow, work: () => Promise<unknown>) {
   void work().catch(async (error: unknown) => {
-    logger.error({ err: error }, "Telegram operation failed");
-    await ctx.reply(translate(normalizeLanguage(user.language), "syncFailed"), menu(user));
+    logger.error({ err: error, ...googleFailureDetails(error) }, "Telegram operation failed");
+    const language = normalizeLanguage(user.language);
+    if (isGoogleAuthorizationError(error)) {
+      await ctx.reply(translate(language, "googleAccessRejected"), googleKeyboard(user));
+    } else {
+      await ctx.reply(translate(language, "syncFailed"), menu(user));
+    }
   }).catch((error: unknown) => logger.warn({ err: error }, "Telegram status reply failed"));
 }
 

@@ -9,7 +9,12 @@ export const googleCalendarScope = "https://www.googleapis.com/auth/calendar.app
 export const calendarTimeZone = modeusTimeZone;
 
 export function createOAuthClient(refreshToken?: string) {
-  const client = new google.auth.OAuth2(config.GOOGLE_CLIENT_ID, config.GOOGLE_CLIENT_SECRET, config.GOOGLE_REDIRECT_URI);
+  const client = new google.auth.OAuth2({
+    clientId: config.GOOGLE_CLIENT_ID,
+    clientSecret: config.GOOGLE_CLIENT_SECRET,
+    redirectUri: config.GOOGLE_REDIRECT_URI,
+    forceRefreshOnFailure: Boolean(refreshToken),
+  });
   if (refreshToken) client.setCredentials({ refresh_token: refreshToken });
   return client;
 }
@@ -117,4 +122,47 @@ export async function withRetry<T>(operation: () => Promise<T>, attempts = 5): P
 export function statusOf(error: unknown): number {
   const failure = error as { code?: string | number; response?: { status?: number } } | undefined;
   return Number(failure?.response?.status ?? failure?.code ?? 0);
+}
+
+export function googleFailureDetails(error: unknown) {
+  const failure = error as {
+    config?: { url?: string | URL; method?: string };
+    response?: {
+      config?: { url?: string | URL; method?: string };
+      data?: { error?: string | { errors?: Array<{ reason?: string }>; details?: Array<{ reason?: string }> } };
+    };
+  } | undefined;
+  const request = failure?.response?.config ?? failure?.config;
+  if (!request?.url || !URL.canParse(request.url)) return;
+  const url = new URL(request.url);
+
+  let route: string | undefined;
+  if (url.origin === "https://oauth2.googleapis.com" && url.pathname === "/token") {
+    route = "OAuth token exchange";
+  } else if (url.origin === "https://www.googleapis.com" || url.origin === "https://calendar.googleapis.com") {
+    const calendarList = /^\/calendar\/v3\/users\/me\/calendarList(\/[^/]+)?\/?$/.exec(url.pathname);
+    const calendar = /^\/calendar\/v3\/calendars(?:\/[^/]+(?:\/(events)(\/[^/]+)?)?)?\/?$/.exec(url.pathname);
+    if (calendarList) {
+      route = calendarList[1] ? "calendarList item" : "calendarList";
+    } else if (calendar) {
+      route = calendar[2] ? "calendar event" : calendar[1] ? "calendar events" : "calendar";
+    }
+  }
+  if (!route) return;
+
+  const method = request.method?.toUpperCase();
+  const providerError = failure?.response?.data?.error;
+  const reason = typeof providerError === "string" ? providerError
+    : providerError?.details?.[0]?.reason ?? providerError?.errors?.[0]?.reason;
+  return {
+    googleOperation: method && /^(GET|POST|PUT|PATCH|DELETE)$/.test(method) ? `${method} ${route}` : route,
+    googleReason: reason && /^[a-z][a-z0-9_]{0,63}$/i.test(reason) ? reason : undefined,
+  };
+}
+
+export function isGoogleAuthorizationError(error: unknown): boolean {
+  if (error instanceof AggregateError) return error.errors.some(isGoogleAuthorizationError);
+  const details = googleFailureDetails(error);
+  return Boolean(details && (details.googleReason === "invalid_grant"
+    || (statusOf(error) === 401 && !details.googleOperation.endsWith("OAuth token exchange"))));
 }

@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { createOAuthClient, googleCalendarScope, oauthStateKey } from "../services/google/client.js";
+import { createOAuthClient, googleCalendarScope, googleFailureDetails, isGoogleAuthorizationError, oauthStateKey } from "../services/google/client.js";
 import { refreshAndSync } from "../jobs/scheduler.js";
 import type { Telegraf } from "telegraf";
 import { translate, normalizeLanguage } from "../i18n/index.js";
@@ -46,7 +46,7 @@ export function createOAuthServer(bot: Telegraf) {
         });
         if (!linked.count) return reply.code(400).send(resultPage(language, "googleExpired", username));
       } catch (error) {
-        logger.error({ err: error, userId: authState.userId }, "Google OAuth callback failed");
+        logger.error({ err: error, userId: authState.userId, ...googleFailureDetails(error) }, "Google OAuth callback failed");
         return reply.code(502).send(resultPage(language, "googleError", username));
       }
 
@@ -57,7 +57,8 @@ export function createOAuthServer(bot: Telegraf) {
         if (notification?.status === "rejected") logger.warn({ err: notification.reason }, "Google connection notification failed");
         if (sync?.status === "rejected") {
           logger.error({ err: sync.reason }, "Initial calendar sync failed");
-          await bot.telegram.sendMessage(authState.user.telegramId, translate(language, "syncFailed"), mainMenu(language));
+          const message = isGoogleAuthorizationError(sync.reason) ? "googleAccessRejected" : "syncFailed";
+          await bot.telegram.sendMessage(authState.user.telegramId, translate(language, message), mainMenu(language));
         }
       }).catch((error: unknown) => logger.warn({ err: error }, "Google sync notification failed"));
       return reply.send(resultPage(language, "googleLinked", username));

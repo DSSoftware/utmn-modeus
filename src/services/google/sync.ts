@@ -7,7 +7,7 @@ import { logger } from "../../logger.js";
 import { normalizeLanguage, translate } from "../../i18n/index.js";
 import { buttonLabel } from "../../bot/keyboards.js";
 import { getTermWindow } from "../modeus/client.js";
-import { calendarApi, calendarTimeZone, eventBody, eventSummary, newEventColor, statusOf, withRetry } from "./client.js";
+import { calendarApi, calendarTimeZone, eventBody, eventSummary, googleFailureDetails, newEventColor, statusOf, withRetry } from "./client.js";
 
 const subscriptionLimit = pLimit(4);
 const eventLimit = pLimit(4);
@@ -37,7 +37,7 @@ export async function syncAll(bot: Telegraf, subscriptionIds?: number[], window 
       try {
         await syncSubscription(bot, subscription, window);
       } catch (error) {
-        logger.error({ err: error, subscriptionId: id }, "Subscription sync failed");
+        logger.error({ err: error, subscriptionId: id, ...googleFailureDetails(error) }, "Subscription sync failed");
         throw error;
       }
     })),

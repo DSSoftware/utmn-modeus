@@ -105,7 +105,7 @@ export class ModeusClient {
       while (url) {
         if (visited.has(url)) throw new Error("Modeus pagination link cycle detected");
         visited.add(url);
-        const result = await this.request<HalSearchResult>("POST", url, { ...body, page: pageNumber });
+        const result: HalSearchResult = await this.request<HalSearchResult>("POST", url, { ...body, page: pageNumber });
         if (!result || typeof result !== "object") throw new Error("Modeus response is invalid");
         const embedded = result._embedded ?? {};
         const events = embedded.events ?? (result.page?.totalElements === 0 ? [] : undefined);
@@ -165,13 +165,13 @@ export class ModeusClient {
           courseByEventId.set(event.id, courses.get(courseId)?.courseUnitRealizationNameShort ?? "");
         }
         if (next) {
-          const nextUrl = new URL(next, url);
+          const nextUrl: URL = new URL(next, url);
           const endpoint = new URL(`${api}/calendar/events/search`);
           if (nextUrl.origin !== endpoint.origin || nextUrl.pathname !== endpoint.pathname || nextUrl.username || nextUrl.password || nextUrl.hash) throw new Error("Modeus next link is outside the schedule endpoint");
           if (nextUrl.searchParams.has("page") && nextUrl.searchParams.get("page") !== String(pageNumber + 1)) throw new Error("Modeus next link has an invalid page number");
           url = nextUrl.href;
         } else if (hasMore) {
-          const nextUrl = new URL(url);
+          const nextUrl: URL = new URL(url);
           nextUrl.searchParams.set("page", String(pageNumber + 1));
           url = nextUrl.href;
         } else {

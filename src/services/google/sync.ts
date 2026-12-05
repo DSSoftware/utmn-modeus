@@ -7,7 +7,7 @@ import { logger } from "../../logger.js";
 import { normalizeLanguage, translate } from "../../i18n/index.js";
 import { buttonLabel } from "../../bot/keyboards.js";
 import { getTermWindow } from "../modeus/client.js";
-import { calendarApi, calendarTimeZone, eventBody, eventSummary, googleFailureDetails, newEventColor, statusOf, withRetry } from "./client.js";
+import { calendarApi, calendarTimeZone, eventBody, eventSummary, getSubscriptionCalendar, googleFailureDetails, newEventColor, statusOf, withRetry } from "./client.js";
 
 const subscriptionLimit = pLimit(4);
 const eventLimit = pLimit(4);
@@ -55,15 +55,13 @@ async function ensureCalendar(subscription: Subscription, token: string) {
   const existingId = subscription.calendarId;
   if (existingId) {
     try {
-      const { data } = await withRetry(() => calendar.calendarList.get({ calendarId: existingId }));
-      if (data.accessRole === "owner" && !data.primary) {
-        if (subscription.calendarName && subscription.calendarName !== data.summary) {
-          await withRetry(() => calendar.calendars.patch({
-            calendarId: existingId, requestBody: { summary: subscription.calendarName },
-          }));
-        }
-        return { calendar, calendarId: existingId };
+      const { summary } = await getSubscriptionCalendar(calendar, existingId);
+      if (subscription.calendarName && subscription.calendarName !== summary) {
+        await withRetry(() => calendar.calendars.patch({
+          calendarId: existingId, requestBody: { summary: subscription.calendarName },
+        }));
       }
+      return { calendar, calendarId: existingId };
     } catch (error) {
       if (![404, 410].includes(statusOf(error))) throw error;
     }

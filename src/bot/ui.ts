@@ -3,7 +3,7 @@ import { Markup, type Context, type Telegraf } from "telegraf";
 import { prisma } from "../db.js";
 import { logger } from "../logger.js";
 import { normalizeLanguage, translate, type Language } from "../i18n/index.js";
-import { calendarApi, calendarTimeZone, createAuthorizationUrl, googleFailureDetails, isGoogleAuthorizationError, statusOf, withRetry } from "../services/google/client.js";
+import { calendarApi, calendarTimeZone, createAuthorizationUrl, getSubscriptionCalendar, googleFailureDetails, isGoogleAuthorizationError, statusOf, withRetry } from "../services/google/client.js";
 import { ModeusClient, getTermWindow } from "../services/modeus/client.js";
 import { syncSubscription, withSubscriptionLock } from "../services/google/sync.js";
 import { refreshAndSync } from "../jobs/scheduler.js";
@@ -377,8 +377,7 @@ export function registerBotUi(bot: Telegraf): void {
         await modeus.fetchAndStoreSchedule([subscription.attendeeId], window.start, window.end);
         const calendar = calendarApi(googleToken);
         try {
-          const entry = await withRetry(() => calendar.calendarList.get({ calendarId }));
-          if (entry.data.primary || entry.data.accessRole !== "owner") throw new Error("Cannot rebuild this calendar");
+          await getSubscriptionCalendar(calendar, calendarId);
           await withRetry(() => calendar.calendars.delete({ calendarId }));
         } catch (error) {
           if (![404, 410].includes(statusOf(error))) throw error;
@@ -437,8 +436,7 @@ export function registerBotUi(bot: Telegraf): void {
         const { calendarId, user: { googleToken } } = subscription;
         if (calendarId && googleToken) {
           const calendar = calendarApi(googleToken);
-          const { data } = await withRetry(() => calendar.calendarList.get({ calendarId }));
-          if (data.primary || data.accessRole !== "owner") throw new Error("Cannot rename this calendar");
+          await getSubscriptionCalendar(calendar, calendarId);
           await withRetry(() => calendar.calendars.patch({ calendarId, requestBody: { summary: input } }));
         }
         await prisma.subscription.update({ where: { id: subscription.id }, data: { calendarName: input } });

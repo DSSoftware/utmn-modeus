@@ -23,6 +23,14 @@ export function calendarApi(refreshToken: string) {
   return google.calendar({ version: "v3", auth: createOAuthClient(refreshToken), timeout: 30_000 });
 }
 
+export async function getSubscriptionCalendar(calendar: ReturnType<typeof calendarApi>, calendarId: string) {
+  if (calendarId.toLowerCase() === "primary") throw new Error("A subscription must use a secondary calendar");
+  // The ID comes from calendars.insert. Request that resource directly, since the user's calendar list can reject the app-created grant.
+  const { data } = await withRetry(() => calendar.calendars.get({ calendarId }));
+  if (data.id !== calendarId) throw new Error("Google returned a different calendar than the subscription requested");
+  return data;
+}
+
 export async function createAuthorizationUrl(userId: number): Promise<string> {
   const state = randomBytes(32).toString("base64url");
   await prisma.$transaction(async (transaction) => {

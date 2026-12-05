@@ -5,8 +5,9 @@ import type { Telegraf } from "telegraf";
 import { prisma } from "../../db.js";
 import { logger } from "../../logger.js";
 import { normalizeLanguage, translate } from "../../i18n/index.js";
+import { buttonLabel } from "../../bot/keyboards.js";
 import { getTermWindow } from "../modeus/client.js";
-import { calendarApi, calendarTimeZone, eventBody, newEventColor, statusOf, withRetry } from "./client.js";
+import { calendarApi, calendarTimeZone, eventBody, eventSummary, newEventColor, statusOf, withRetry } from "./client.js";
 
 const subscriptionLimit = pLimit(4);
 const eventLimit = pLimit(4);
@@ -25,7 +26,7 @@ export function withSubscriptionLock<T>(id: number, operation: () => Promise<T>)
 
 export async function syncAll(bot: Telegraf, subscriptionIds?: number[], window = getTermWindow()): Promise<void> {
   const subscriptions = await prisma.subscription.findMany({
-    where: subscriptionIds ? { id: { in: subscriptionIds } } : { user: { googleToken: { not: null } } },
+    where: { user: { googleToken: { not: null } }, ...(subscriptionIds ? { id: { in: subscriptionIds } } : {}) },
     select: { id: true },
   });
   const results = await Promise.allSettled(subscriptions.map(({ id }) =>
@@ -33,7 +34,6 @@ export async function syncAll(bot: Telegraf, subscriptionIds?: number[], window 
       // Reload after taking the lock: a preceding run may have created a calendar.
       const subscription = await prisma.subscription.findUnique({ where: { id }, include: { user: true } });
       if (!subscription) return;
-      if (!subscription.user.googleToken) return;
       try {
         await syncSubscription(bot, subscription, window);
       } catch (error) {
@@ -50,18 +50,19 @@ export async function syncAll(bot: Telegraf, subscriptionIds?: number[], window 
   }
 }
 
-async function ensureCalendar(subscription: Subscription) {
-  const calendar = calendarApi(subscription.user.googleToken!);
-  if (subscription.calendarId) {
+async function ensureCalendar(subscription: Subscription, token: string) {
+  const calendar = calendarApi(token);
+  const existingId = subscription.calendarId;
+  if (existingId) {
     try {
-      const { data } = await withRetry(() => calendar.calendarList.get({ calendarId: subscription.calendarId! }));
+      const { data } = await withRetry(() => calendar.calendarList.get({ calendarId: existingId }));
       if (data.accessRole === "owner" && !data.primary) {
         if (subscription.calendarName && subscription.calendarName !== data.summary) {
           await withRetry(() => calendar.calendars.patch({
-            calendarId: subscription.calendarId!, requestBody: { summary: subscription.calendarName },
+            calendarId: existingId, requestBody: { summary: subscription.calendarName },
           }));
         }
-        return { calendar, calendarId: subscription.calendarId };
+        return { calendar, calendarId: existingId };
       }
     } catch (error) {
       if (![404, 410].includes(statusOf(error))) throw error;
@@ -69,23 +70,12 @@ async function ensureCalendar(subscription: Subscription) {
   }
   const marker = `${subscription.id}-${subscription.createdAt.toISOString()}`;
   const description = `Modeus subscription ${marker}\nSchedule fields are updated from Modeus. Поля расписания обновляются из Modeus.`;
-  // Recover a calendar Google created before a previous run could save its ID.
-  let pageToken: string | undefined;
-  let calendarId: string | null | undefined;
-  do {
-    const page = await withRetry(() => calendar.calendarList.list({ minAccessRole: "owner", showHidden: true, ...(pageToken ? { pageToken } : {}) }));
-    calendarId = page.data.items?.find((item) => item.accessRole === "owner" && !item.primary
-      && item.description === description && item.id !== subscription.calendarId)?.id;
-    pageToken = page.data.nextPageToken ?? undefined;
-  } while (!calendarId && pageToken);
-  if (!calendarId) {
-    const created = await calendar.calendars.insert({ requestBody: {
-      summary: subscription.calendarName ?? `Modeus: ${subscription.attendeeName}`,
-      description,
-      timeZone: calendarTimeZone,
-    } });
-    calendarId = created.data.id;
-  }
+  const created = await calendar.calendars.insert({ requestBody: {
+    summary: subscription.calendarName ?? `Modeus: ${subscription.attendeeName}`,
+    description,
+    timeZone: calendarTimeZone,
+  } });
+  const calendarId = created.data.id;
   if (!calendarId) throw new Error("Google returned no calendar ID");
   await prisma.$transaction([
     prisma.calendarEvent.deleteMany({ where: { subscriptionId: subscription.id } }),
@@ -97,7 +87,9 @@ async function ensureCalendar(subscription: Subscription) {
 }
 
 export async function syncSubscription(bot: Telegraf, subscription: Subscription, { start, end } = getTermWindow()): Promise<void> {
-  const { calendar, calendarId } = await ensureCalendar(subscription);
+  const token = subscription.user.googleToken;
+  if (!token) return;
+  const { calendar, calendarId } = await ensureCalendar(subscription, token);
   const language = normalizeLanguage(subscription.user.language);
   await reconcileGoogleChanges(subscription, calendar, calendarId);
   const [events, mappings] = await Promise.all([
@@ -225,12 +217,19 @@ async function reconcileGoogleChanges(subscription: Subscription, calendar: Retu
 async function notifyDeletions(bot: Telegraf, subscription: Subscription, start: Date, end: Date) {
   const language = normalizeLanguage(subscription.user.language);
   const mappings = await prisma.calendarEvent.findMany({ where: { subscriptionId: subscription.id, deleted: true, deletionNotified: false, startsAt: { gte: start, lt: end } }, include: { modeusEvent: true } });
+  if (!mappings.length) return;
+  const dateTime = new Intl.DateTimeFormat(language, {
+    dateStyle: "long", timeStyle: "short", hourCycle: "h23", timeZone: calendarTimeZone,
+  });
   for (const mapping of mappings) {
+    const event = mapping.modeusEvent;
     await bot.telegram.sendMessage(subscription.user.telegramId, translate(language, "eventDeleted", {
-      name: mapping.modeusEvent.name.slice(0, 1000), calendar: subscription.calendarName ?? `Modeus: ${subscription.attendeeName}`,
+      name: eventSummary(event).slice(0, 1500),
+      time: dateTime.formatRange(event.startsAt, event.endsAt),
+      calendar: subscription.calendarName ?? `Modeus: ${subscription.attendeeName}`,
     }), { reply_markup: { inline_keyboard: [[
-      { text: translate(language, "recoverEvent"), callback_data: `recover:${subscription.id}:${mapping.id}` },
-      { text: translate(language, "keepDeleted"), callback_data: `keep:${subscription.id}:${mapping.id}` },
+      { text: buttonLabel(language, "recoverEvent"), callback_data: `recover:${subscription.id}:${mapping.id}` },
+      { text: buttonLabel(language, "keepDeleted"), callback_data: `keep:${subscription.id}:${mapping.id}` },
     ]] } });
     await prisma.calendarEvent.update({ where: { id: mapping.id }, data: { deletionNotified: true } });
   }

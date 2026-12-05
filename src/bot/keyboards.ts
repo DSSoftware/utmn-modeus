@@ -1,17 +1,45 @@
 import { Markup } from "telegraf";
-import { translate, type Language } from "../i18n/index.js";
+import { translate, type Language, type TranslationKey } from "../i18n/index.js";
 
-export function mainMenu(language: Language, connected: boolean) {
+const icons: Partial<Record<TranslationKey, string>> = {
+  profiles: "📚",
+  addProfile: "➕",
+  googleMenu: "📅",
+  connectGoogle: "🔗",
+  manageCalendars: "📂",
+  openGoogle: "🔗",
+  disconnectGoogle: "🔌",
+  settings: "⚙️",
+  language: "🌐",
+  help: "❔",
+  sync: "🔄",
+  renameCalendar: "✏️",
+  restoreHidden: "↩️",
+  recoverEvent: "↩️",
+  keepDeleted: "✖️",
+  rebuildCalendar: "🛠",
+  unlinkProfile: "🗑",
+  confirm: "✅",
+  cancel: "✖️",
+  back: "⬅️",
+};
+
+export function buttonLabel(language: Language, key: TranslationKey) {
+  const icon = icons[key];
+  return icon ? `${icon} ${translate(language, key)}` : translate(language, key);
+}
+
+export function button(language: Language, key: TranslationKey, callback: string) {
+  return Markup.button.callback(buttonLabel(language, key), callback);
+}
+
+export function mainMenu(language: Language) {
   return Markup.inlineKeyboard([
-    [Markup.button.callback(translate(language, "profiles"), "ui:profiles")],
-    [Markup.button.callback(translate(language, "addProfile"), "ui:add-profile")],
-    [connected
-      ? Markup.button.callback(translate(language, "sync"), "ui:sync")
-      : Markup.button.callback(translate(language, "connectGoogle"), "ui:connect-google")],
-    [Markup.button.callback(translate(language, "settings"), "ui:settings"), Markup.button.callback(translate(language, "help"), "ui:help")],
+    [button(language, "profiles", "ui:profiles"), button(language, "googleMenu", "ui:google")],
+    [button(language, "settings", "ui:settings"), button(language, "help", "ui:help")],
   ]);
 }
 
 export function backButton(language: Language, callback = "ui:home") {
-  return Markup.inlineKeyboard([[Markup.button.callback(translate(language, "back"), callback)]]);
+  return Markup.inlineKeyboard([[button(language, "back", callback)]]);
 }

@@ -3,6 +3,10 @@ import { createHmac, randomBytes } from "node:crypto";
 import { config } from "../../config.js";
 import { prisma } from "../../db.js";
 import { translate, type Language } from "../../i18n/index.js";
+import { modeusTimeZone } from "../modeus/mapper.js";
+
+export const googleCalendarScope = "https://www.googleapis.com/auth/calendar.app.created";
+export const calendarTimeZone = modeusTimeZone;
 
 export function createOAuthClient(refreshToken?: string) {
   const client = new google.auth.OAuth2(config.GOOGLE_CLIENT_ID, config.GOOGLE_CLIENT_SECRET, config.GOOGLE_REDIRECT_URI);
@@ -26,7 +30,8 @@ export async function createAuthorizationUrl(userId: number): Promise<string> {
   return createOAuthClient().generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
-    scope: ["https://www.googleapis.com/auth/calendar"],
+    scope: [googleCalendarScope],
+    include_granted_scopes: false,
     state,
   });
 }
@@ -34,8 +39,6 @@ export async function createAuthorizationUrl(userId: number): Promise<string> {
 export function oauthStateKey(state: string): string {
   return createHmac("sha256", config.OAUTH_STATE_SECRET).update(state).digest("hex");
 }
-
-export const calendarTimeZone = "Asia/Yekaterinburg";
 
 const eventColors = new Map([
   ["LECT", "10"],
@@ -49,6 +52,17 @@ export function newEventColor(typeId: string): string {
   return eventColors.get(typeId) ?? "1";
 }
 
+export function eventSummary(event: { name: string; courseName: string; typeId: string }): string {
+  const number = event.name.match(/\b\d+\.\d+\b/)?.[0];
+  const namedType = event.name.match(/(?<![\p{L}\p{N}])(лекция|lecture|семинар|seminar)(?![\p{L}\p{N}])/iu)?.[0]?.toLowerCase();
+  const label = event.typeId === "LECT" ? "L"
+    : event.typeId === "SEMR" ? "S"
+    : namedType === "лекция" || namedType === "lecture" ? "L"
+    : namedType === "семинар" || namedType === "seminar" ? "S" : "";
+  const title = number && label ? `${number}${label}` : event.name;
+  return [title, event.courseName].filter(Boolean).join(" / ");
+}
+
 export function eventBody(event: {
   id: string;
   name: string;
@@ -60,11 +74,6 @@ export function eventBody(event: {
   teachers: string[];
   attendeeCount: number;
 }, language: Language = "ru"): calendar_v3.Schema$Event {
-  const label = event.typeId === "LECT" ? translate(language, "lectureLabel")
-    : event.typeId === "SEMR" ? translate(language, "seminarLabel") : "";
-  const exercise = event.name.match(/\b\d+\.\d+\b/)?.[0];
-  const title = exercise && label ? `${exercise}${label}` : event.name;
-  const summary = [title, event.courseName].filter(Boolean).join(" / ");
   const description = [
     `${translate(language, "course")}: ${event.courseName}`,
     event.name,
@@ -75,7 +84,7 @@ export function eventBody(event: {
   ].join("\n");
 
   return {
-    summary,
+    summary: eventSummary(event),
     description,
     start: { dateTime: event.startsAt.toISOString(), timeZone: calendarTimeZone },
     end: { dateTime: event.endsAt.toISOString(), timeZone: calendarTimeZone },

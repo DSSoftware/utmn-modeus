@@ -3,12 +3,13 @@ import pLimit from "p-limit";
 import { prisma } from "../../db.js";
 import { logger } from "../../logger.js";
 import { ModeusAuth } from "./auth.js";
+import { withModeusRetry } from "./http.js";
 import { normalizeModeusEvent, parseModeusTime } from "./mapper.js";
 
 const api = "https://utmn.modeus.org/schedule-calendar-v2/api";
 const tz = "Asia/Tyumen";
-const attendeeLimit = pLimit(5);
 const refreshLimit = pLimit(1);
+const schedulePageSize = 1000;
 
 export interface ModeusEvent {
   id: string;
@@ -52,15 +53,15 @@ interface HalSearchResult {
 export class ModeusClient {
   constructor(private readonly auth = new ModeusAuth()) {}
 
-  private async request<T>(method: "GET" | "POST", url: string, data?: unknown): Promise<T> {
-    const send = async (token: string) => axios.request<T>({
+  private async request<T>(operation: string, method: "GET" | "POST", url: string, data?: unknown): Promise<T> {
+    const send = (token: string) => withModeusRetry(operation, () => axios.request<T>({
       method,
       url,
       data,
       timeout: 30_000,
       maxRedirects: 0,
       headers: { Authorization: `Bearer ${token}` },
-    });
+    }));
     const token = await this.auth.getToken();
     try {
       return (await send(token)).data;
@@ -74,7 +75,7 @@ export class ModeusClient {
 
   async searchPeople(fullName: string): Promise<Array<{ id: string; name: string; detail: string }>> {
     const result = await this.request<{ _embedded?: { persons?: Array<{ id: string; fullName: string }>; students?: Array<{ personId: string; flowCode?: string; specialtyCode?: string }> } }>(
-      "POST", `${api}/people/persons/search`, { fullName, page: 0, size: 5, sort: "+fullName" },
+      "people search", "POST", `${api}/people/persons/search`, { fullName, page: 0, size: 5, sort: "+fullName" },
     );
     if (!result || typeof result !== "object") throw new Error("Modeus people response is invalid");
     const students = result._embedded?.students ?? [];
@@ -95,7 +96,7 @@ export class ModeusClient {
     const locationByEventId = new Map<string, string>();
     const courseByEventId = new Map<string, string>();
     for (let i = 0; i < attendeeIds.length; i += 25) {
-      const body = { attendeePersonId: attendeeIds.slice(i, i + 25), size: 10000, timeMin: start.toISOString(), timeMax: end.toISOString() };
+      const body = { attendeePersonId: attendeeIds.slice(i, i + 25), size: schedulePageSize, timeMin: start.toISOString(), timeMax: end.toISOString() };
       let url: string | undefined = `${api}/calendar/events/search?tz=${tz}&page=0`;
       const visited = new Set<string>();
       const batchIds = new Set<string>();
@@ -107,7 +108,7 @@ export class ModeusClient {
       while (url) {
         if (visited.has(url)) throw new Error("Modeus pagination link cycle detected");
         visited.add(url);
-        const result: HalSearchResult = await this.request<HalSearchResult>("POST", url, { ...body, page: pageNumber });
+        const result: HalSearchResult = await this.request<HalSearchResult>("schedule search", "POST", url, { ...body, page: pageNumber });
         if (!result || typeof result !== "object") throw new Error("Modeus response is invalid");
         const embedded = result._embedded ?? {};
         const events = embedded.events ?? (result.page?.totalElements === 0 ? [] : undefined);
@@ -142,8 +143,8 @@ export class ModeusClient {
         const hasMore = (totalElements !== undefined && batchEvents < totalElements) || (totalPages !== undefined && pageNumber + 1 < totalPages);
         if ((next || hasMore) && events.length === 0) throw new Error("Modeus pagination made no progress");
         if (next && ((totalElements !== undefined && batchEvents === totalElements) || (totalPages !== undefined && pageNumber + 1 >= totalPages))) throw new Error("Modeus next link contradicts pagination metadata");
-        if (!next && !hasMore && totalElements === undefined && totalPages === undefined && events.length >= (pageSize ?? 10000)) throw new Error("Modeus response is an incomplete page");
-        if (hasMore && events.length !== (pageSize ?? 10000) && !next) throw new Error("Modeus response has an incomplete non-final page");
+        if (!next && !hasMore && totalElements === undefined && totalPages === undefined && events.length >= (pageSize ?? schedulePageSize)) throw new Error("Modeus response is an incomplete page");
+        if (hasMore && events.length !== (pageSize ?? schedulePageSize) && !next) throw new Error("Modeus response has an incomplete non-final page");
         const locations = embedded["event-locations"] ?? [];
         const linkedLocations = new Map(locations.filter((location) => location._links?.event?.href)
           .map((location) => [stripHref(location._links?.event?.href), location]));
@@ -186,11 +187,17 @@ export class ModeusClient {
       }
     }
 
-    const resolved = await Promise.all([...eventsById.values()].map((event) => attendeeLimit(() => this.resolveEvent(
+    const attendeeLimit = pLimit({ concurrency: 3, rejectOnClear: true });
+    const detailRequests = [...eventsById.values()].map((event) => attendeeLimit(() => this.resolveEvent(
       event,
       locationByEventId.get(event.id) ?? "N/A",
       courseByEventId.get(event.id) ?? "",
-    ))));
+    )));
+    const resolved = await Promise.all(detailRequests).catch(async (error: unknown) => {
+      attendeeLimit.clearQueue();
+      await Promise.allSettled(detailRequests);
+      throw error;
+    });
     const seen = new Set(resolved.map((event) => event.id));
     const queried = new Set(attendeeIds);
     // Apply the complete response atomically. A partial refresh cannot remove other profiles' events.
@@ -225,7 +232,9 @@ export class ModeusClient {
   }
 
   private async resolveEvent(event: ParsedHalEvent, roomName: string, courseName: string): Promise<ModeusEvent> {
-    const attendees = await this.request<Array<{ personId: string; fullName: string; roleId: string }>>("GET", `${api}/calendar/events/${encodeURIComponent(event.id)}/attendees`);
+    const attendees = await this.request<Array<{ personId: string; fullName: string; roleId: string }>>(
+      "event attendees", "GET", `${api}/calendar/events/${encodeURIComponent(event.id)}/attendees`,
+    );
     if (!Array.isArray(attendees) || attendees.some((attendee) => typeof attendee?.personId !== "string"
       || !attendee.personId || typeof attendee.fullName !== "string" || typeof attendee.roleId !== "string")) {
       throw new Error("Modeus returned an invalid attendee list");

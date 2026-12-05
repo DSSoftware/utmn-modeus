@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { config } from "../../config.js";
 import { logger } from "../../logger.js";
 import { prisma } from "../../db.js";
+import { withModeusRetry } from "./http.js";
 
 const MODEUS_TOKEN_KEY = "modeus_token";
 const modeusClientId = "sKir7YQnOUu4G0eCfn3tTxnBfzca";
@@ -46,7 +47,7 @@ export class ModeusAuth {
       }
     }
 
-    const token = await this.authenticate();
+    const token = await withModeusRetry("sign-in", () => this.authenticate());
     await prisma.systemState.upsert({
       where: { key: MODEUS_TOKEN_KEY },
       create: { key: MODEUS_TOKEN_KEY, value: token },

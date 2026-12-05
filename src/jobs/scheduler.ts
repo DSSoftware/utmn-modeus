@@ -12,9 +12,26 @@ export async function refreshAndSync(bot: Telegraf, where: { userId?: number; id
     where: { ...where, user: { googleToken: { not: null } } },
     select: { id: true, attendeeId: true },
   });
-  if (!subscriptions.length) return;
   const window = getTermWindow();
   await modeus.fetchAndStoreSchedule([...new Set(subscriptions.map(({ attendeeId }) => attendeeId))], window.start, window.end);
+
+  if (where.userId === undefined && where.id === undefined) {
+    try {
+      const { count } = await prisma.modeusEvent.deleteMany({
+        where: {
+          startsAt: { lt: window.start },
+          endsAt: { lte: window.start },
+          // Keep the source row if a calendar still has this event in the current week or later.
+          calendarEvents: { none: { startsAt: { gte: window.start } } },
+        },
+      });
+      if (count) logger.info({ count, cutoff: window.start }, "Purged past Modeus events and their calendar mappings");
+    } catch (error) {
+      logger.error({ err: error }, "Failed to purge past Modeus events");
+    }
+  }
+
+  if (!subscriptions.length) return;
   await syncAll(bot, subscriptions.map(({ id }) => id), window);
 }
 

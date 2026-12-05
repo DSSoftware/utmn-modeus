@@ -3,7 +3,7 @@ import pLimit from "p-limit";
 import { prisma } from "../../db.js";
 import { logger } from "../../logger.js";
 import { ModeusAuth } from "./auth.js";
-import { normalizeModeusEvent } from "./mapper.js";
+import { normalizeModeusEvent, parseModeusTime } from "./mapper.js";
 
 const api = "https://utmn.modeus.org/schedule-calendar-v2/api";
 const tz = "Asia/Tyumen";
@@ -31,6 +31,8 @@ interface HalEvent {
   endsAt: string;
   _links?: Record<string, { href?: string }>;
 }
+
+type ParsedHalEvent = Omit<HalEvent, "startsAt" | "endsAt"> & { startsAt: Date; endsAt: Date };
 
 interface HalSearchResult {
   _links?: { next?: { href?: string } };
@@ -89,7 +91,7 @@ export class ModeusClient {
   }
 
   private async refreshSchedule(attendeeIds: string[], start: Date, end: Date): Promise<number> {
-    const eventsById = new Map<string, HalEvent>();
+    const eventsById = new Map<string, ParsedHalEvent>();
     const locationByEventId = new Map<string, string>();
     const courseByEventId = new Map<string, string>();
     for (let i = 0; i < attendeeIds.length; i += 25) {
@@ -152,11 +154,12 @@ export class ModeusClient {
         for (const [index, event] of events.entries()) {
           if (!event || typeof event.id !== "string" || !event.id || batchIds.has(event.id)
             || typeof event.name !== "string" || typeof event.typeId !== "string"
-            || typeof event.startsAt !== "string" || typeof event.endsAt !== "string"
-            || !Number.isFinite(Date.parse(event.startsAt)) || !Number.isFinite(Date.parse(event.endsAt))
-            || Date.parse(event.endsAt) <= Date.parse(event.startsAt)) throw new Error("Modeus response has duplicate or invalid events");
+            || typeof event.startsAt !== "string" || typeof event.endsAt !== "string") throw new Error("Modeus response has duplicate or invalid events");
+          const startsAt = parseModeusTime(event.startsAt);
+          const endsAt = parseModeusTime(event.endsAt);
+          if (!(endsAt > startsAt)) throw new Error("Modeus response has invalid event times");
           batchIds.add(event.id);
-          eventsById.set(event.id, event);
+          eventsById.set(event.id, { ...event, startsAt, endsAt });
           const eventLocation = linkedLocations.get(event.id) ?? (useLocationOrder ? locations[index] : undefined);
           const eventRoomId = stripHref(eventLocation?._links?.["event-rooms"]?.href);
           const roomId = stripHref(eventRooms.get(eventRoomId)?._links?.room?.href);
@@ -169,6 +172,7 @@ export class ModeusClient {
           const endpoint = new URL(`${api}/calendar/events/search`);
           if (nextUrl.origin !== endpoint.origin || nextUrl.pathname !== endpoint.pathname || nextUrl.username || nextUrl.password || nextUrl.hash) throw new Error("Modeus next link is outside the schedule endpoint");
           if (nextUrl.searchParams.has("page") && nextUrl.searchParams.get("page") !== String(pageNumber + 1)) throw new Error("Modeus next link has an invalid page number");
+          nextUrl.searchParams.set("tz", tz);
           url = nextUrl.href;
         } else if (hasMore) {
           const nextUrl: URL = new URL(url);
@@ -220,7 +224,7 @@ export class ModeusClient {
     return resolved.length;
   }
 
-  private async resolveEvent(event: HalEvent, roomName: string, courseName: string): Promise<ModeusEvent> {
+  private async resolveEvent(event: ParsedHalEvent, roomName: string, courseName: string): Promise<ModeusEvent> {
     const attendees = await this.request<Array<{ personId: string; fullName: string; roleId: string }>>("GET", `${api}/calendar/events/${encodeURIComponent(event.id)}/attendees`);
     if (!Array.isArray(attendees) || attendees.some((attendee) => typeof attendee?.personId !== "string"
       || !attendee.personId || typeof attendee.fullName !== "string" || typeof attendee.roleId !== "string")) {
@@ -233,8 +237,8 @@ export class ModeusClient {
       name: event.name,
       courseName,
       typeId: event.typeId,
-      startsAt: new Date(event.startsAt),
-      endsAt: new Date(event.endsAt),
+      startsAt: event.startsAt,
+      endsAt: event.endsAt,
       roomName,
       teachers,
       attendeeIds,

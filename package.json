@@ -1,22 +1,45 @@
 {
   "name": "utmn-modeus",
   "version": "1.0.0",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "description": "An application that syncs your Modeus schedule with your Google Calendar.",
+  "homepage": "https://github.com/DSSoftware/utmn-modeus#readme",
+  "bugs": {
+    "url": "https://github.com/DSSoftware/utmn-modeus/issues"
   },
-  "author": "",
-  "license": "ISC",
-  "description": "",
-  "dependencies": {
-    "axios": "^1.8.3",
-    "chalk": "^4.1.2",
-    "dotenv": "^16.4.7",
-    "googleapis": "^148.0.0",
-    "mysql2": "^3.13.0",
-    "telegraf": "^4.16.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DSSoftware/utmn-modeus.git"
+  },
+  "license": "UNLICENSED",
+  "author": "ARKTD",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "npm run db:generate && tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "prisma generate --config prisma7.config.ts",
+    "db:migrate": "prisma migrate dev --config prisma7.config.ts",
+    "db:deploy": "prisma migrate deploy --config prisma7.config.ts"
   },
   "devDependencies": {
-    "gbatchrequests": "^1.0.0"
+    "@types/node": "^26.6.6",
+    "prisma": "^7.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "axios": "^1.21.0",
+    "dotenv": "^18.0.9",
+    "fastify": "^5.12.8",
+    "google-auth-library": "^11.3.3",
+    "googleapis": "^189.0.0",
+    "p-limit": "^7.3.3",
+    "pino": "^10.4.0",
+    "telegraf": "^4.16.3",
+    "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,88 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+model User {
+  id            Int            @id @default(autoincrement())
+  telegramId    String         @unique
+  googleToken   String?        @db.Text
+  language      String         @default("ru")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
+  oauthStates   OAuthState[]
+}
+
+model Subscription {
+  id              Int                @id @default(autoincrement())
+  userId          Int
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attendeeId      String
+  attendeeName    String
+  calendarName    String?
+  calendarId      String?            @db.VarChar(512)
+  googleSyncToken String?            @db.Text
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  calendarEvents  CalendarEvent[]
+
+  @@unique([userId, attendeeId])
+  @@index([attendeeId])
+}
+
+model ModeusEvent {
+  id          String   @id
+  name        String   @db.Text
+  courseName  String   @db.Text
+  typeId      String
+  roomName    String   @db.Text
+  startsAt    DateTime
+  endsAt      DateTime
+  teachers    Json
+  attendeeIds Json
+  contentHash String   @db.Char(64)
+  lastSeenAt  DateTime @updatedAt
+  active      Boolean  @default(true)
+  calendarEvents CalendarEvent[]
+
+  @@index([startsAt, endsAt])
+}
+
+model CalendarEvent {
+  id             Int          @id @default(autoincrement())
+  subscriptionId Int
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  modeusEventId  String
+  modeusEvent    ModeusEvent  @relation(fields: [modeusEventId], references: [id], onDelete: Cascade)
+  googleEventId  String?        @db.VarChar(512)
+  syncedHash     String       @db.Char(64)
+  deleted        Boolean      @default(false)
+  deletionNotified Boolean    @default(false)
+  startsAt       DateTime
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([subscriptionId, modeusEventId])
+  @@index([startsAt])
+  @@index([subscriptionId, deleted])
+}
+
+model OAuthState {
+  state      String    @id @db.VarChar(128)
+  userId     Int
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model SystemState {
+  key       String   @id
+  value     String   @db.LongText
+  updatedAt DateTime @updatedAt
+}
